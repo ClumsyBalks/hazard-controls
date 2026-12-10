@@ -2619,8 +2619,20 @@ function fwRender(prog,startISO,S,title){
   x.fillStyle="#000"; F(20,true); x.fillText(title||"TPHS M3   FOREMAN WHITEBOARD PROGRAM",m,m+18);
   { const sub="Two weeks commencing Mon "+dmy(start)+" (to Sat "+dmy(end)+").  Source: "+prog.source+(prog._saved?", saved "+dmy(mbDate(prog._saved.slice(0,10)))+" "+prog._saved.slice(11,16):"")+".  Activity is written on its first day; the arrow runs to the end of its last day."; let fz=11; F(fz); while(tw(sub)>W-2*m&&fz>7){ fz-=0.5; F(fz); } x.fillText(sub,m,m+34); }
   const used={}; Object.keys(plan).forEach(k=>plan[k].segs.forEach(s=>used[s.col]=1));
-  let lx=W-m; F(9); Object.keys(prog.trades).reverse().forEach(code=>{ const t=prog.trades[code]; if(!used[t[1]]) return;
-    lx-=tw(t[0]); x.fillStyle="#000"; x.fillText(t[0],lx,m+14); lx-=14; x.fillStyle=t[1]; x.fillRect(lx,m+6,10,10); x.strokeStyle="#000"; x.lineWidth=0.6; x.strokeRect(lx,m+6,10,10); lx-=14; });
+  // Legend: right-aligned in the space to the right of the title. It shrinks to fit one row, and
+  // wraps to two rows when there are too many trades, so it never runs back over the title.
+  { F(20,true); const ttl=title||"TPHS M3   FOREMAN WHITEBOARD PROGRAM", left=m+tw(ttl)+22, avail=W-m-left;
+    const items=Object.keys(prog.trades).map(code=>prog.trades[code]).filter(t=>used[t[1]]);
+    const rowsFor=fz=>{ const bx=fz+1, gap=fz*1.5, rows=[[]]; let wsum=0;
+      items.forEach(t=>{ F(fz); const iw=bx+4+tw(t[0]); if(rows[rows.length-1].length&&wsum+gap+iw>avail){ rows.push([]); wsum=0; } wsum+=(rows[rows.length-1].length?gap:0)+iw; rows[rows.length-1].push([t,iw]); });
+      return rows; };
+    let fz=9, rows=rowsFor(fz);
+    while(rows.length>1&&fz>7.5){ fz-=0.5; rows=rowsFor(fz); }          // one row if a small reduction does it
+    if(rows.length>1){ fz=9; rows=rowsFor(fz); while(rows.length>2&&fz>5){ fz-=0.5; rows=rowsFor(fz); } }   // otherwise two rows
+    const bx=fz+1, gap=fz*1.5, base=rows.length>1?[m+8,m+21]:[m+14];
+    rows.slice(0,2).forEach((r,ri)=>{ let lx=W-m-r.reduce((s,it,i)=>s+it[1]+(i?gap:0),0); const by=base[ri];
+      r.forEach(it=>{ x.fillStyle=it[0][1]; x.fillRect(lx,by-bx+1.5,bx,bx); x.strokeStyle="#000"; x.lineWidth=0.6; x.strokeRect(lx,by-bx+1.5,bx,bx);
+        F(fz); x.fillStyle="#000"; x.fillText(it[0][0],lx+bx+4,by); lx+=it[1]+gap; }); }); }
   const gy0=m+44, rh=(H-m-gy0)/2, cw=(W-2*m)/6, hd=26, hb=17, nb=blds.length;
   const lane=Math.min(40,(rh-hd-nb*hb-8)/maxl), size=Math.min(13.5,(lane-5)/2/1.12);
   const wrap=(t,sz,b,width)=>{ F(sz,b); const out=[]; let cur=""; t.split(" ").forEach(wd=>{ const n=(cur+" "+wd).trim(); if(tw(n)<=width||!cur) cur=n; else{ out.push(cur); cur=wd; } }); out.push(cur); return out; };
