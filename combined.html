@@ -2965,13 +2965,29 @@ async function dbBuild(){
   if(v<prog.start||last>pEnd) return fail("The loaded programme covers "+fmtDMY(prog.start)+" to "+fmtDMY(pEnd)+", which does not include all of these two weeks. Load the current XML export first.");
   st.style.color="var(--text2)"; st.textContent="Building the deck…"; await new Promise(r=>setTimeout(r,30));
   try{
-    const notes=[];
+    const notes=[], enc0=new TextEncoder();
     // ---- slide 8: two-week look ahead picture
     const c=tvRender(prog,v,1.5);
     const png=new Uint8Array(await (await new Promise(r=>c.toBlob(r,"image/png"))).arrayBuffer());
-    let s8=await dbReadSlide(db,8); const r8=dbPicTarget(s8,await dbReadRels(db,8));
-    if(!r8) throw new Error("No picture frame found on the two-week look ahead page.");
-    s8=dbFitPic(s8,r8.relId,c.width,c.height);
+    let s8=await dbReadSlide(db,8), rels8=await dbReadRels(db,8), r8=dbPicTarget(s8,rels8); const extra={};   // extra = parts added or rewritten besides the three slides
+    if(r8) s8=dbFitPic(s8,r8.relId,c.width,c.height).replace(/<a:srcRect[^>]*\/>/,"");
+    else{ // a blank page (the template): add the picture below the title
+      const pres=db.entries["ppt/presentation.xml"]?await xlsxReadEntry(db.bytes,db.entries["ppt/presentation.xml"]):"", sz=/<p:sldSz[^>]*cx="(\d+)"[^>]*cy="(\d+)"/.exec(pres), SW=sz?+sz[1]:9144000, SH=sz?+sz[2]:5143500;
+      let top=Math.round(SH*0.2); (s8.match(/<p:sp>[\s\S]*?<\/p:sp>/g)||[]).forEach(sp=>{ if(!/<p:ph[^>]*type="(title|ctrTitle)"/.test(sp)) return; const o=/<a:off x="-?\d+" y="(-?\d+)"\/>/.exec(sp), e=/<a:ext cx="\d+" cy="(\d+)"\/>/.exec(sp); if(o&&e) top=+o[1]+ +e[1]; });
+      const mg=Math.round(SW*0.03), ax=mg, ay=top+Math.round(SH*0.01), aw=SW-2*mg, ah=SH-ay-Math.round(SH*0.02), r=c.width/c.height;
+      let w=aw, hh=Math.round(aw/r); if(hh>ah){ hh=ah; w=Math.round(ah*r); }
+      let n=1; (rels8.match(/Id="rId(\d+)"/g)||[]).forEach(m=>{ n=Math.max(n,+/\d+/.exec(m)[0]+1); }); const rid="rId"+n;
+      let pid=1; (s8.match(/<p:cNvPr id="(\d+)"/g)||[]).forEach(m=>{ pid=Math.max(pid,+/\d+/.exec(m)[0]+1); });
+      let media="ppt/media/tphs_lookahead.png", k=1; while(db.entries[media]) media="ppt/media/tphs_lookahead"+(++k)+".png";
+      const pic='<p:pic><p:nvPicPr><p:cNvPr id="'+pid+'" name="Two Week Look Ahead"/><p:cNvPicPr><a:picLocks noChangeAspect="1"/></p:cNvPicPr><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="'+rid+'"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr><a:xfrm><a:off x="'+(ax+Math.round((aw-w)/2))+'" y="'+(ay+Math.round((ah-hh)/2))+'"/><a:ext cx="'+w+'" cy="'+hh+'"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>';
+      if(s8.indexOf("</p:spTree>")<0) throw new Error("The two-week look ahead page could not be read.");
+      s8=s8.replace("</p:spTree>",pic+"</p:spTree>");
+      const rel='<Relationship Id="'+rid+'" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/'+media.slice(10)+'"/>';
+      extra["ppt/slides/_rels/slide8.xml.rels"]=enc0.encode(rels8?rels8.replace("</Relationships>",rel+"</Relationships>"):'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'+rel+'</Relationships>');
+      const ct=await xlsxReadEntry(db.bytes,db.entries["[Content_Types].xml"]);
+      if(!/<Default[^>]*Extension="png"/i.test(ct)) extra["[Content_Types].xml"]=enc0.encode(ct.replace(/<Types[^>]*>/,m=>m+'<Default Extension="png" ContentType="image/png"/>'));
+      extra[media]=png; r8={relId:rid,media:media}; notes.push("The look ahead page had no picture, so one was added under the title.");
+    }
     // ---- slide 9: long-term dates
     dbRenderMap(); const map=dbMapLoad(); let s9=db.s9, changed=0, left=[], links=0, unl=0;
     db.table.rows.forEach(r=>{
@@ -2991,14 +3007,15 @@ async function dbBuild(){
     const pb=await idbGet("dab_photo"), blob=pb&&(pb.blob||pb);
     if(blob&&blob.size&&r10){
       const bmp=await createImageBitmap(blob);
-      s10=dbFitPic(s10,r10.relId,bmp.width,bmp.height);
+      s10=dbFitPic(s10,r10.relId,bmp.width,bmp.height).replace(/<a:srcRect[^>]*\/>/,"");   // drop any crop left from the old photo
       photo=new Uint8Array(await blob.arrayBuffer());
     } else notes.push(r10?"No drone photo stored yet — the site overview photo was left as last week's.":"No picture frame found on the site overview page — photo left as is.");
     // ---- rebuild the zip, replacing only our parts
     const enc=new TextEncoder(), out=[];
-    for(const name of db.names){
+    for(const name of db.names.concat(Object.keys(extra).filter(n=>!db.entries[n]))){
       let data=null;
-      if(name==="ppt/slides/slide8.xml") data=enc.encode(s8);
+      if(extra[name]) data=extra[name];
+      else if(name==="ppt/slides/slide8.xml") data=enc.encode(s8);
       else if(name==="ppt/slides/slide9.xml") data=enc.encode(s9);
       else if(name==="ppt/slides/slide10.xml") data=enc.encode(s10);
       else if(name===r8.media) data=png;
